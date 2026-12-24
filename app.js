@@ -1,5 +1,5 @@
 'use strict';
-const VER = 2, KEY = 'mashina-v1';
+const VER = 3, KEY = 'mashina-v1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2,'0');
@@ -34,6 +34,7 @@ function normalize(s){
   s = s && typeof s === 'object' ? s : {}; s.version = 1;
   s.cars = Array.isArray(s.cars) ? s.cars : []; s.cats = Array.isArray(s.cats) ? s.cats.filter(x => x && x.id && x.name) : [];
   for(const c of s.cars){ for(const k of ['odo','works','log','terms','docs','fuel','exp','tires','plans']) if(!Array.isArray(c[k])) c[k] = []; for(const k of ['tax','checks']) if(!c[k] || typeof c[k] !== 'object') c[k] = {}; c.yearKm = +c.yearKm || 15000; }
+  const k = s.look && typeof s.look === 'object' ? s.look : {}; s.look = {bg: BG.LIST.some(x => x[0] === k.bg) ? k.bg : 'none', tone: Object.keys(BG.TONES).includes(k.tone) ? k.tone : 'auto', glass: !!k.glass};
   if(!s.cars.some(c => c.id === s.cur)) s.cur = s.cars[0] ? s.cars[0].id : null;
   return s;
 }
@@ -228,12 +229,12 @@ function drawPhotos(){ const b = $('phBox'); if(!b) return; b.innerHTML = form.p
 function openForm(o){
   closeSheet(); if(form) dropForm(); else homeY = scrollY;
   form = {...o, orig:(o.photos || []).filter(i => !(o.added || []).includes(i)), photos:[...(o.photos || [])], added:[...(o.added || [])], dirty:!!o.added};
-  $('app').classList.add('hidden'); $('screen').classList.remove('hidden');
+  $('app').classList.add('hidden'); $('screen').classList.remove('hidden'); $('screen').classList.toggle('see',!!o.see);
   $('screen').innerHTML = `<div class="wrap"><div class="bar-top"><button data-act="cancel" ${S.cars.length ? '' : 'disabled'}>${o.save ? 'Отмена' : '‹ Назад'}</button><b>${esc(o.title)}</b><button data-act="save" ${o.save ? '' : 'disabled'}>${o.save ? 'Сохранить' : ''}</button></div>${o.body}${o.save ? `<button class="btn p" data-act="save">${o.saveText || 'Сохранить'}</button>` : ''}${o.del ? `<button class="btn red" data-act="del">Удалить</button>` : ''}</div>`;
   scrollTo(0,0); drawPhotos(); if(o.init) o.init();
 }
 function dropForm(){ delP(form.added); form = null; }
-function closeForm(){ form = null; $('screen').classList.add('hidden'); $('screen').innerHTML = ''; $('app').classList.remove('hidden'); render(); scrollTo(0,homeY); }
+function closeForm(){ form = null; $('screen').classList.remove('see'); $('screen').classList.add('hidden'); $('screen').innerHTML = ''; $('app').classList.remove('hidden'); render(); scrollTo(0,homeY); }
 function cancelForm(){ if(form.dirty && !confirm('Закрыть без сохранения?')) return; dropForm(); closeForm(); }
 function saveForm(){
   if(!form.save || form.busy) return; const r = form.save(form.photos);
@@ -395,6 +396,33 @@ function lampsScreen(){
   openForm({title:'Что за лампочка?', body: CL.map(([k,t]) => `<div class="h">${t}</div><div class="card">${LAMPS.filter(l => l[0] === k || (k === 'grn' && l[0] === 'blu')).map(l => `<div class="lamp">${l[1].replace('class="L"',`class="L-${l[0]}"`).replace('class="tx L"',`class="tx L-${l[0]}"`)}<div><b>${l[2]}</b><p>${l[3]}</p><p class="do">${l[4]}</p></div></div>`).join('')}</div>`).join('') + '<p class="muted sm">Рисунки упрощённые. Точный значок сверяй с руководством к машине.</p>'});
 }
 function guideScreen(){ openForm({title:'Памятка', body: GUIDE.map(([t,l]) => `<div class="h">${t}</div><div class="card"><ul class="pl">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('')}); }
+/* ===== Оформление ===== */
+const mqDark = matchMedia('(prefers-color-scheme: dark)');
+const mixHex = (a,b,k) => '#' + [1,3,5].map(i => Math.round(parseInt(a.slice(i,i+2),16)*(1-k) + parseInt(b.slice(i,i+2),16)*k).toString(16).padStart(2,'0')).join('');
+let artKey = '';
+function applyLook(){
+  const L = S.look, R = document.documentElement, dark = mqDark.matches, art = L.bg !== 'none', tone = L.tone === 'auto' ? BG.AUTO[L.bg] : L.tone, own = art || tone !== 'plain';
+  R.classList.toggle('art',art); R.classList.toggle('tone',own); R.classList.toggle('glass',art && L.glass);
+  const card = BG.TONES[tone][dark ? 2 : 1], ink = dark ? '#000000' : '#123E49', set = (k,v) => own ? R.style.setProperty(k,v) : R.style.removeProperty(k);
+  set('--card',card); set('--bg',dark ? mixHex(card,ink,.4) : mixHex(card,ink,.06)); set('--field',dark ? mixHex(card,'#FFFFFF',.09) : mixHex(card,ink,.08)); set('--line',dark ? mixHex(card,'#FFFFFF',.14) : mixHex(card,ink,.16));
+  document.querySelectorAll('meta[name=theme-color]').forEach((m,i) => m.content = art ? BG.color(L.bg,!!i) : tone !== 'plain' ? (i ? mixHex(BG.TONES[tone][2],'#000000',.4) : mixHex(BG.TONES[tone][1],'#123E49',.06)) : ['#F2F2F7','#000000'][i]);
+  R.style.background = art ? BG.color(L.bg,dark) : '';
+  const key = art ? [L.bg,dark,innerWidth].join() : ''; if(key === artKey) return; artKey = key;
+  $('bg').innerHTML = art ? `<img alt="" src="${BG.url(L.bg, 860*$('bg').clientWidth/Math.max(1,$('bg').clientHeight), dark)}">` : '';
+}
+mqDark.addEventListener('change', () => { applyLook(); if(form && form.see) drawLook(); });
+addEventListener('resize', applyLook);
+const lookName = () => (BG.LIST.find(x => x[0] === S.look.bg) || ['','без рисунка'])[1];
+function lookScreen(){ openForm({title:'Оформление', see:true, body:'<div id="lookBox"></div>', init:drawLook}); }
+function drawLook(){
+  const L = S.look, dark = mqDark.matches, box = $('lookBox'); if(!box) return;
+  const pic = (id,t) => `<button class="${L.bg === id ? 'on' : ''}" data-act="look" data-k="bg" data-v="${id}" aria-pressed="${L.bg === id}">${id === 'none' ? '<em>Без рисунка</em>' : `<img alt="" src="${BG.url(id,440,dark)}">`}<span>${t}</span></button>`;
+  const sw = (id,t,c) => `<button class="${L.tone === id ? 'on' : ''}" style="background:${c}" data-act="look" data-k="tone" data-v="${id}" aria-pressed="${L.tone === id}"><b>${t}</b><span>${id === 'auto' ? 'под рисунок' : '45 230 км'}</span></button>`;
+  box.innerHTML = `<div class="h">Фон</div><div class="pics">${BG.LIST.map(x => pic(...x)).join('')}${pic('none','Обычный')}</div>
+    <div class="h">Фон надписей</div><div class="tones">${sw('auto','Авто',BG.TONES[BG.AUTO[L.bg]][dark ? 2 : 1])}${Object.entries(BG.TONES).map(([k,v]) => sw(k,v[0],v[dark ? 2 : 1])).join('')}</div>
+    ${L.bg !== 'none' ? `<div class="seg" style="margin-top:12px">${[['','Сплошной'],['1','Полупрозрачный']].map(([v,t]) => `<button class="${!!v === L.glass ? 'on' : ''}" data-act="look" data-k="glass" data-v="${v}" aria-pressed="${!!v === L.glass}">${t}</button>`).join('')}</div>` : ''}
+    <p class="muted sm">Выбор сохраняется сразу. В тёмной теме iPhone рисунок становится ночным. В формах, где ты вводишь данные, рисунка нет, чтобы он не мешал.</p>`;
+}
 const monthKey = () => 'm' + tk().slice(0,7);
 function listState(c,l){ const s = c.checks[l.id] || {}, done = l.items.filter(i => s.items && s.items[i]).length; return {s, done, last:s.last}; }
 function listsScreen(){
@@ -485,7 +513,7 @@ function viewMore(c){
   const row = (a,t,s) => `<button class="it" data-act="${a}"><div class="r"><span class="t">${t}</span><span class="v muted">›</span></div><small>${s}</small></button>`;
   return head('Ещё') + `<div class="card">${row('lamps','Что за лампочка?','Значки на приборной панели и что делать')}${row('lists','Чек-листы','Покупка, зима, лето, дальняя поездка, продажа')}${row('tires','Шины','Комплекты, протектор, возраст, ротация')}${row('guide','Памятка','Когда сразу в сервис, правила мойки, где чинить')}</div>
     <div class="card">${row('cal','Напоминания в Календарь',c.cal ? 'Добавлены ' + fd(c.cal.at) : 'Ещё не добавлены')}${row('pdf','История в PDF','Для продажи: все работы с датами и пробегом')}</div>
-    <div class="card">${row('cars','Мои машины',S.cars.map(x => esc(x.name)).join(', '))}${row('car-edit','Данные машины','Название, номер, VIN, цена покупки')}</div>
+    <div class="card">${row('cars','Мои машины',S.cars.map(x => esc(x.name)).join(', '))}${row('car-edit','Данные машины','Название, номер, VIN, цена покупки')}${row('looks','Оформление','Фон: ' + lookName())}</div>
     <div class="card">${row('backup','Сохранить копию',S.backupAt ? 'Последняя ' + fd(dk(new Date(S.backupAt))) : 'Копии ещё нет')}${row('restore','Восстановить из копии','Заменит данные на этом устройстве')}</div><p class="muted sm" style="text-align:center">Машина · версия ${VER}</p>`;
 }
 function render(){
@@ -557,7 +585,7 @@ async function restore(text){
   if(!o || o.mashina !== 1 || !o.data || !Array.isArray(o.data.cars)) return alert('Это не файл копии «Машины».');
   if(!confirm(`Восстановить копию от ${fd(dk(new Date(o.date)))}? Машин в ней: ${o.data.cars.length}. Данные на этом устройстве будут заменены.${o.photos ? '' : '\n\nВ этой копии нет фото.'}`)) return;
   try { for(const p of o.photos || []) await putP({id:p.id,type:p.type,name:p.name,buf:unb64(p.b)}); } catch(e){ return alert('Не хватило места для фото. Данные не изменены.'); }
-  const old = S; S = normalize(o.data); if(!save()){ S = old; return; } ui.tab = 'home'; render(); toast('Копия восстановлена');
+  const old = S; S = normalize(o.data); if(!save()){ S = old; return; } ui.tab = 'home'; applyLook(); render(); toast('Копия восстановлена');
 }
 
 /* ===== Нажатия ===== */
@@ -574,6 +602,7 @@ const A = {
     if(g.id === 'cBuy') buyToggle(); if(g.id === 'eK') expHint(); if(g.id === 'lW'){ if(t.dataset.v === 'oil' && t.classList.contains('on')){ const i = g.querySelector('[data-v=insp]'); if(i){ i.classList.add('on'); i.setAttribute('aria-pressed',true); } } logHint(); }
     if(g.id === 'tK' && !form.title.startsWith('Срок')){ const d = TDEF[t.dataset.v]; if(!val('tN') || Object.values(TDEF).some(q => q[0] === val('tN'))) $('tN').value = d[0]; $('tE').value = d[1]; $('tL').value = d[2]; } },
   cancel: cancelForm, save: saveForm, del: () => { if(!confirm(form.delText || 'Удалить запись? Отменить это нельзя.')) return; form.del(); delP(form.added); const after = form.title === 'Категория' ? form.after : null; if(save()){ closeForm(); toast('Удалено'); if(after) after(); } },
+  looks: lookScreen, look: t => { const {k,v} = t.dataset, old = S.look; S.look = {...old, [k]: k === 'glass' ? !!v : v}; if(!save()){ S.look = old; return; } applyLook(); drawLook(); },
   close: closeSheet, bd: (t,e) => { if(e.target === t) closeSheet(); },
   add: () => { const c = car(); if(!c.bought) return toast('Сначала отметь, что машина куплена'); sheet(`<h2>Добавить</h2><div class="grid">${[['odo','Пробег','с одометра'],['fuel','Заправка','литры и сумма'],['log','Работа','ТО или ремонт'],['wash','Мойка',''],['exp','Расход','Hi-pass, налог, ремонт…'],['fine','Штраф','со сроком оплаты'],['term','Дело','с датой и напоминанием'],['wplan','План мойки','назначить дату']].map(([a,t,s]) => `<button data-act="${a}" data-id="">${t}<small>${s}</small></button>`).join('')}</div><button class="btn" data-act="close">Закрыть</button>`); },
   odo: odoForm, bought: boughtForm, fuel: t => fuelForm(find('fuel',t.dataset.id)), log: t => logForm(find('log',t.dataset.id)), exp: t => expForm(find('exp',t.dataset.id), undefined, t.dataset.d), wash: t => washForm(find('exp',t.dataset.id)), fine: () => termForm(null,'fine'),
@@ -607,4 +636,4 @@ let shown = tk();
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && !form && !$('sheet').innerHTML && shown !== tk()){ shown = tk(); render(); } });
 if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
-render();
+applyLook(); render();

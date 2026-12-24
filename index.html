@@ -44,7 +44,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .it{display:block;width:100%;padding:12px 0;border-top:1px solid var(--line)}
 .it:first-child{border-top:0;padding-top:2px}.it:last-child{padding-bottom:2px}
 .it .r{display:flex;gap:10px;align-items:baseline}
-.it .t{flex:1;min-width:0;font-weight:700;overflow-wrap:anywhere}
+.it .t{flex:1;min-width:0;font-weight:700;overflow-wrap:anywhere;-webkit-hyphens:auto;hyphens:auto}
 .it .v{font-size:14px;text-align:right;font-variant-numeric:tabular-nums}
 .it small{display:block;color:var(--muted);font-size:14px;margin-top:2px;overflow-wrap:anywhere}
 .bar{height:8px;border-radius:4px;background:var(--field);overflow:hidden;margin-top:8px}
@@ -127,7 +127,30 @@ textarea.in{resize:none;min-height:76px}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 146px);transform:translate(-50%,20px);background:#2A2A2D;color:#fff;padding:11px 18px;border-radius:20px;font-size:15px;z-index:100;opacity:0;transition:.2s;pointer-events:none;max-width:90vw;width:max-content;text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 ul.pl{margin:6px 0 0;padding-left:20px}ul.pl li{margin:5px 0}
+/* оформление: рисунок на фоне и подложки под надписями */
+#bg{position:fixed;left:0;right:0;top:0;height:100vh;height:100lvh;z-index:-1;pointer-events:none}
+#bg img{display:block;width:100%;height:100%;object-fit:cover}
+.tone{--muted:#4E565B;--accent:#1D5C6B;--on:#fff;--ok:#125726;--warn:#793B00;--danger:#9E1C12}
+.art,.art body{background:transparent}
+.art{--plate:var(--card)}.glass{--plate:color-mix(in srgb,var(--card) 86%,transparent)}
+.art .card,.art .wrap>.btn:not(.p),.art .wrap>.row2>.btn,.art .pill{background:var(--plate)}
+.art .banner{background:color-mix(in srgb,var(--accent) 13%,var(--plate))}
+.art .top>div,.art .h,.art #main>p,.art #main>.flab,.art .see p{background:var(--plate);border-radius:14px;box-shadow:var(--shadow)}
+.art .top>div{padding:10px 14px;min-width:0}.art .h{margin:18px 0 10px;padding:8px 14px}.art #main>p,.art .see p{padding:10px 14px;margin:12px 0}
+.art #main>.flab{display:table;padding:5px 12px;margin:0 0 6px}
+.art #screen:not(.see){background:var(--bg);min-height:100vh}
+.see .bar-top{border-radius:0 0 16px 16px}
+.pics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.pics button{background:var(--card);border-radius:16px;overflow:hidden;box-shadow:var(--shadow);text-align:center;font-size:13px;font-weight:600;line-height:1.2}
+.pics img,.pics em{display:grid;place-items:center;width:100%;aspect-ratio:10/17;object-fit:cover;background:#F2F2F7;color:#4E565B;font-style:normal;padding:0}
+.pics span{display:grid;place-items:center;min-height:44px;padding:5px 6px}
+.pics .on,.tones .on{box-shadow:0 0 0 3px var(--bg),0 0 0 6px var(--accent)}
+.tones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.tones button{border-radius:14px;padding:11px 10px;box-shadow:inset 0 0 0 1px var(--line);min-height:62px}
+.tones b{display:block;font-size:14px;line-height:1.2}.tones span{font-size:13px;color:var(--muted)}
+@media (prefers-color-scheme:dark){.tone{--muted:#B3B8BA;--accent:#8CC8D2;--on:#0B1B2E;--ok:#5FCB7B;--warn:#FFB74D;--danger:#FF8A80}.pics em{background:#000;color:#B3B8BA}}
 @media (min-width:900px){
+  .pics,.tones{grid-template-columns:repeat(6,minmax(0,1fr))}
   #app{padding-left:210px}.wrap{max-width:760px}
   .tabs{right:auto;top:0;width:210px;flex-direction:column;border-top:0;border-right:1px solid var(--line);padding:24px 12px;gap:4px}
   .tabs button{flex:none;display:flex;align-items:center;gap:12px;font-size:16px;padding:10px 12px;border-radius:12px;text-align:left}
@@ -138,6 +161,7 @@ ul.pl{margin:6px 0 0;padding-left:20px}ul.pl li{margin:5px 0}
 </style>
 </head>
 <body>
+<div id="bg" aria-hidden="true"></div>
 <div id="app"><div class="wrap" id="main"></div><nav class="tabs" id="tabs"></nav>
 <button class="fab" id="fab" data-act="add" aria-label="Добавить"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button></div>
 <div id="screen" class="hidden"></div>
@@ -146,6 +170,7 @@ ul.pl{margin:6px 0 0;padding-left:20px}ul.pl li{margin:5px 0}
 <input type="file" id="fileIn" accept="application/json,.json" class="hidden">
 <div class="toast" id="toast" role="status"></div>
 <script src="data.js"></script>
+<script src="bg.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

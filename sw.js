@@ -1,7 +1,7 @@
 // Офлайн-режим: берём свежую версию из сети, но ждём не дольше 2 секунд —
 // при плохой связи сразу открываем сохранённую копию (а свежая подтянется в фоне).
-const CACHE = 'mashina-v2';
-const ASSETS = ['./', './index.html', './data.js', './app.js', './manifest.json', './icon-180.png', './icon-512.png'];
+const CACHE = 'mashina-v3';
+const ASSETS = ['./', './index.html', './data.js', './bg.js', './app.js', './manifest.json', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
