@@ -1,5 +1,5 @@
 'use strict';
-const VER = 1, KEY = 'mashina-v1';
+const VER = 2, KEY = 'mashina-v1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2,'0');
@@ -19,10 +19,12 @@ const num = n => Math.round(n).toLocaleString('ru-RU');
 const won = n => num(n) + ' ₩';
 const pl = (n,a,b,c) => { const x = Math.abs(n)%100, y = x%10; return x>10&&x<20 ? c : y===1 ? a : y>=2&&y<=4 ? b : c; };
 const days = n => `${num(n)} ${pl(n,'день','дня','дней')}`;
-const catName = c => (CATS.find(x => x[0]===c) || CATS[CATS.length-1])[1];
+// Готовые категории, затем свои, «Прочее» всегда последнее
+const cats = () => [...CATS.slice(0,-1), ...S.cats.map(x => [x.id,x.name]), CATS[CATS.length-1]];
+const catName = c => (cats().find(x => x[0]===c) || CATS[CATS.length-1])[1];
 
 /* ===== Данные ===== */
-let S = load(), ui = {tab:'home', seg:'plan', per:'year', y: now0().getFullYear(), m: now0().getMonth()};
+let S = load(), ui = {tab:'home', hs:'main', cy: now0().getFullYear(), cm: now0().getMonth(), cd: tk(), seg:'plan', per:'year', y: now0().getFullYear(), m: now0().getMonth()};
 function load(){
   const raw = localStorage.getItem(KEY); let s = null;
   if(raw) try { s = JSON.parse(raw); } catch(e){ localStorage.setItem(KEY + '-broken', raw); }
@@ -30,8 +32,8 @@ function load(){
 }
 function normalize(s){
   s = s && typeof s === 'object' ? s : {}; s.version = 1;
-  s.cars = Array.isArray(s.cars) ? s.cars : [];
-  for(const c of s.cars){ for(const k of ['odo','works','log','terms','docs','fuel','exp','tires']) if(!Array.isArray(c[k])) c[k] = []; for(const k of ['tax','checks']) if(!c[k] || typeof c[k] !== 'object') c[k] = {}; c.yearKm = +c.yearKm || 15000; }
+  s.cars = Array.isArray(s.cars) ? s.cars : []; s.cats = Array.isArray(s.cats) ? s.cats.filter(x => x && x.id && x.name) : [];
+  for(const c of s.cars){ for(const k of ['odo','works','log','terms','docs','fuel','exp','tires','plans']) if(!Array.isArray(c[k])) c[k] = []; for(const k of ['tax','checks']) if(!c[k] || typeof c[k] !== 'object') c[k] = {}; c.yearKm = +c.yearKm || 15000; }
   if(!s.cars.some(c => c.id === s.cur)) s.cur = s.cars[0] ? s.cars[0].id : null;
   return s;
 }
@@ -98,7 +100,7 @@ function calcWork(c, w){
 }
 const leftDays = n => n < 0 ? `просрочено на ${days(-n)}` : n === 0 ? 'сегодня' : days(n);
 function dateItem(o, total){ const n = diff(tk(), o.due); return {...o, n, st: status(n), frac: 1 - n/total, left: leftDays(n)}; }
-function taxItems(c){
+function taxItems(c, every = false){
   if(!c.bought) return []; const t = tk(), from = c.bought > c.created ? c.bought : c.created, out = [];
   for(let y = +from.slice(0,4); y <= +t.slice(0,4)+1; y++){
     const p = c.tax[y] || {}; if(p.y === 1) continue;
@@ -107,17 +109,21 @@ function taxItems(c){
       out.push(dateItem({key:`t-${y}-${k}`, act:'tax', id:`${y}|${k}`, title:name, sub:`${win} ${y}`, due}, 180));
     }
   }
-  const late = out.filter(x => x.n < 0), next = out.find(x => x.n >= 0); return next ? [...late, next] : late;
+  if(every) return out; const late = out.filter(x => x.n < 0), next = out.find(x => x.n >= 0); return next ? [...late, next] : late;
 }
 const termItems = c => c.terms.filter(x => !x.done && isDate(x.d)).map(x => dateItem({key:'d-'+x.id, act:'term', id:x.id, title:x.name, sub:`${x.every ? 'до' : 'срок'} ${fd(x.d)}${x.cost ? ' · ' + won(x.cost) : ''}`, due:x.d}, x.every ? x.every*30.4 : 90));
 const washes = c => c.exp.filter(e => e.wash).sort((a,b) => a.d < b.d ? 1 : -1);
 function washItem(c){
   const w = washes(c), under = w.find(x => x.under);
   if(c.snow && (!under || under.d < c.snow)) return dateItem({key:'snow', act:'wash', id:'', title:'Помыть днище после снега (하부세차)', sub:'Соль разъедает кузов', due:addD(c.snow,3)}, 3);
-  if(!w.length) return null; const m = now0().getMonth()+1, int = m >= 9 && m <= 11 ? 21 : 14;
+  if(!w.length || c.plans.length) return null; const m = now0().getMonth()+1, int = m >= 9 && m <= 11 ? 21 : 14;
   if(diff(tk(), addD(w[0].d,int)) > 3) return null;
   return dateItem({key:'wash', act:'wash', id:'', title:'Мойка', sub:`Последняя ${fd(w[0].d)}`, due:addD(w[0].d,int)}, int);
 }
+// Мойки, которые пользователь назначил сам. every — повтор в днях
+const planItems = c => c.plans.map(p => dateItem({key:'wp-'+p.id, act:'wplan', id:p.id, title: p.under ? 'Мойка с днищем' : 'Мойка', sub:`${fd(p.d)}${p.every ? ' · ' + repName(p.every) : ''}${p.note ? ' · ' + p.note : ''}`, due:p.d}, p.every || 14));
+const REP = [['0','Без повтора'],['7','Раз в неделю'],['14','Раз в 2 недели'],['21','Раз в 3 недели'],['30','Раз в 30 дней']];
+const repName = e => ((REP.find(x => +x[0] === e) || [])[1] || `раз в ${days(e)}`).toLowerCase();
 const curTire = c => c.tires.find(t => t.on);
 function tireAge(t){ const m = /^(\d{2})(\d{2})$/.exec(t.dot || ''); if(!m || +m[1] < 1 || +m[1] > 53) return null; const k = dk(new Date(2000 + +m[2], 0, 1 + (+m[1]-1)*7)); return {made:k, old:addM(k,72), years: diff(k, tk())/365.25}; }
 function tireItems(c){
@@ -130,11 +136,11 @@ function tireItems(c){
   return out;
 }
 function items(c, group = true){
-  if(!c.bought) return termItems(c);
+  if(!c.bought) return [...termItems(c), ...planItems(c)].sort((x,y) => x.n - y.n);
   let w = c.works.filter(x => x.on !== false).map(x => calcWork(c,x)).filter(x => x.due);
   const a = w.filter(x => x.asap);
   if(group && a.length > 1) w = [{...a[0], key:'base', act:'base', id:a.map(x => x.id).join(','), title:'Базовое ТО после покупки', sub:a.map(x => x.title).join(', '), left:`${a.length} ${pl(a.length,'работа','работы','работ')}`}, ...w.filter(x => !x.asap)];
-  return [...w, ...taxItems(c), ...termItems(c), ...tireItems(c), washItem(c)].filter(Boolean).sort((x,y) => x.n - y.n);
+  return [...w, ...taxItems(c), ...termItems(c), ...tireItems(c), ...planItems(c), washItem(c)].filter(Boolean).sort((x,y) => x.n - y.n);
 }
 
 /* ===== Расходы и топливо ===== */
@@ -147,12 +153,23 @@ function costs(c){
 // Расход считается от полного бака до полного; доливки между ними учитываются. Пропуск записи обрывает цепочку.
 function economy(c){
   const f = [...c.fuel].sort((a,b) => a.km - b.km || (a.d < b.d ? -1 : 1)), out = []; let start = null, l = 0;
-  for(const x of f){ if(x.miss){ start = null; l = 0; } if(start) l += x.l; if(x.full){ if(start && x.km > start.km && l > 0) out.push({d:x.d, v:(x.km-start.km)/l, id:x.id}); start = x; l = 0; } }
+  const plain = c.exp.filter(e => e.cat === 'fuel').map(e => e.d); // заправки, записанные одной суммой
+  for(const x of f){ if(x.miss || (start && plain.some(d => d > start.d && d <= x.d))){ start = null; l = 0; } if(start) l += x.l; if(x.full){ if(start && x.km > start.km && l > 0) out.push({d:x.d, v:(x.km-start.km)/l, id:x.id}); start = x; l = 0; } }
   return out;
 }
 function ecoState(c){
   const e = economy(c); if(!e.length) return null; const last = e[e.length-1].v, prev = e.slice(-7,-1), avg = prev.length ? prev.reduce((s,x) => s+x.v,0)/prev.length : null;
   return {last, avg, n:e.length, bad: prev.length >= 3 && last < avg*0.85};
+}
+// Всё, что показывает календарь: планы (done:false) и сделанное с тратами (done:true)
+function calEvents(c, upto){
+  const plan = [...items(c).filter(x => x.act !== 'tax'), ...taxItems(c,true)].map(x => ({d:x.due, title:x.title, sub:x.sub, act:x.act, id:x.id, late:x.n < 0}));
+  for(const p of c.plans) if(p.every) for(let d = addD(p.d,p.every), i = 0; d <= upto && i < 400; d = addD(d,p.every), i++) plan.push({d, title: p.under ? 'Мойка с днищем' : 'Мойка', sub:'по повтору', act:'wplan', id:p.id});
+  const done = costs(c).map(x => ({d:x.d, title:x.title, sub:catName(x.cat) === x.title ? '' : catName(x.cat), act:x.act, id:x.id, cost:x.cost, done:true}));
+  for(const e of c.log) if(!e.cost) done.push({d:e.d, title:workNames(c,e), sub:'Работа', act:'log', id:e.id, done:true});
+  for(const t of c.terms) if(t.done && !t.paid) done.push({d:t.done, title:t.name, sub:'Выполнено', act:'term', id:t.id, done:true});
+  if(c.bought) done.push({d:c.bought, title:'Покупка машины', sub:c.price ? 'Не входит в расходы' : 'Цена не указана', act:'car-edit', id:'', cost:c.price || 0, buy:true, done:true});
+  return [...plan, ...done].sort((a,b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
 }
 function period(){ if(ui.per === 'all') return ['0000-01-01','9999-12-31']; if(ui.per === 'year') return [`${ui.y}-01-01`,`${ui.y}-12-31`]; const a = dk(new Date(ui.y,ui.m,1)); return [a, dk(new Date(ui.y,ui.m+1,0))]; }
 
@@ -210,7 +227,7 @@ const fPhotos = () => `<div class="flab">Фото и файлы</div><div class=
 function drawPhotos(){ const b = $('phBox'); if(!b) return; b.innerHTML = form.photos.map(id => `<div class="p"><button type="button" data-act="ph-view" data-id="${id}" data-ph="${id}" style="width:100%;height:100%;text-align:center" aria-label="Открыть фото"></button><button type="button" class="x" data-act="ph-del" data-id="${id}" aria-label="Убрать фото">×</button></div>`).join('') + `<button type="button" class="p add" data-act="ph-add">+ Фото</button>`; fillPhotos(b); }
 function openForm(o){
   closeSheet(); if(form) dropForm(); else homeY = scrollY;
-  form = {...o, orig:[...(o.photos || [])], photos:[...(o.photos || [])], added:[], dirty:false};
+  form = {...o, orig:(o.photos || []).filter(i => !(o.added || []).includes(i)), photos:[...(o.photos || [])], added:[...(o.added || [])], dirty:!!o.added};
   $('app').classList.add('hidden'); $('screen').classList.remove('hidden');
   $('screen').innerHTML = `<div class="wrap"><div class="bar-top"><button data-act="cancel" ${S.cars.length ? '' : 'disabled'}>${o.save ? 'Отмена' : '‹ Назад'}</button><b>${esc(o.title)}</b><button data-act="save" ${o.save ? '' : 'disabled'}>${o.save ? 'Сохранить' : ''}</button></div>${o.body}${o.save ? `<button class="btn p" data-act="save">${o.saveText || 'Сохранить'}</button>` : ''}${o.del ? `<button class="btn red" data-act="del">Удалить</button>` : ''}</div>`;
   scrollTo(0,0); drawPhotos(); if(o.init) o.init();
@@ -231,6 +248,9 @@ const upsert = (arr,old,o) => { if(old) Object.assign(old,o); else arr.push({id:
 const remover = (c,key,e) => e && (() => { c[key] = c[key].filter(x => x !== e); delP(e.photos || []); });
 const badDate = d => !isDate(d) ? 'Укажи дату' : d > tk() ? 'Дата ещё не наступила' : '';
 
+const fPrice = v => `${fNum('cPrice','Цена покупки, ₩', v || '', 'можно пропустить')}<p class="hint" id="cPH"></p>`;
+function priceHint(){ const f = () => { const x = n('cPrice'); $('cPH').textContent = x ? `= ${won(x)}` : ''; }; $('cPrice').addEventListener('input',f); f(); }
+
 /* ===== Формы ===== */
 function carForm(c){
   openForm({title: c ? 'Машина' : 'Новая машина', saveText: c ? '' : 'Начать',
@@ -241,13 +261,14 @@ function carForm(c){
       ${!c ? fChips('cBuy','Уже куплена?',[['no','Ещё нет'],['yes','Да']], 'no') : ''}
       ${!c || c.bought ? `<div id="buyBox">${fDate('cDate','Дата покупки', c ? c.bought : tk())}</div>` : ''}
       ${fNum('cKm', c && c.bought ? 'Пробег при покупке, км' : 'Пробег, км', c ? c.buyKm : S.cars.length ? '' : 106000)}
+      ${fPrice(c && c.price)}
       ${!c ? `<div id="insBox">${fDate('cIns','Страховка до','')}${fDate('cInsp','Техосмотр до (자동차 검사)','')}<p class="hint">Не знаешь — оставь пустым, добавишь позже.</p></div>` : fText('cPlate','Номер', c.plate) + fText('cVin','VIN', c.vin)}`,
-    init: () => { if(!c) buyToggle(); },
+    init: () => { if(!c) buyToggle(); priceHint(); },
     save: () => {
-      const name = val('cName'), km = n('cKm'), yk = n('cPlan'), yr = n('cYear'); if(!name) return 'Напиши название'; if(km == null || isNaN(km)) return 'Укажи пробег числом'; if(!yk || yk > 200000) return 'Проверь «км в год»'; if(Number.isNaN(yr)) return 'Проверь год';
+      const name = val('cName'), km = n('cKm'), yk = n('cPlan'), yr = n('cYear'), price = n('cPrice'); if(!name) return 'Напиши название'; if(km == null || isNaN(km)) return 'Укажи пробег числом'; if(!yk || yk > 200000) return 'Проверь «км в год»'; if(Number.isNaN(yr)) return 'Проверь год'; if(Number.isNaN(price)) return 'Проверь цену покупки';
       const buy = c ? !!c.bought : chips('cBuy')[0] === 'yes', d = buy ? val('cDate') : ''; if(buy){ const e = badDate(d); if(e) return e; }
-      if(c){ Object.assign(c,{name, year:yr, yearKm:yk, buyKm:km, bought:d, plate:val('cPlate'), vin:val('cVin')}); return; }
-      const tpl = chips('cTpl')[0], x = normalize({cars:[{id:uid(), name, year:yr, yearKm:yk, buyKm:km, bought:d, created:tk(), works:WORKS.map(w => tpl === 'sonata' ? {...w, on:true} : {id:w.id, name:w.name, km:null, mon:null, on:true})}]}).cars[0];
+      if(c){ Object.assign(c,{name, year:yr, yearKm:yk, buyKm:km, bought:d, price:price || null, plate:val('cPlate'), vin:val('cVin')}); return; }
+      const tpl = chips('cTpl')[0], x = normalize({cars:[{id:uid(), name, year:yr, yearKm:yk, buyKm:km, bought:d, price:price || null, created:tk(), works:WORKS.map(w => tpl === 'sonata' ? {...w, on:true} : {id:w.id, name:w.name, km:null, mon:null, on:true})}]}).cars[0];
       if(buy) firstTerms(x, val('cIns'), val('cInsp')); S.cars.push(x); S.cur = x.id; ui.tab = 'home';
     },
     del: c && (() => { const ids = [...c.log,...c.docs,...c.exp,...c.fuel,...c.terms].flatMap(e => e.photos || []); S.cars = S.cars.filter(x => x !== c); normalize(S); delP(ids); }), delText: 'Удалить машину со всеми записями и фото? Вернуть их можно будет только из копии.'});
@@ -258,19 +279,19 @@ function firstTerms(c, ins, insp){
   if(isDate(insp)) c.terms.push({id:uid(), kind:'check', name:'Техосмотр (자동차 검사)', d:insp, every:24, lead:30});
 }
 function boughtForm(){
-  const c = car(); openForm({title:'Машина куплена', body: `${fDate('bD','Дата покупки',tk())}${fNum('bK','Пробег при покупке, км',c.buyKm)}${fDate('bI','Страховка до',addM(tk(),12))}<p class="hint">Страховка оформляется в день покупки, дальше раз в год. Проверь дату по полису.</p>${fDate('bT','Техосмотр до (자동차 검사)','')}<p class="hint">Точная дата в техпаспорте или в сервисе Автомобиль 365.</p>`,
-    save: () => { const d = val('bD'), km = n('bK'), e = badDate(d); if(e) return e; if(km == null || isNaN(km)) return 'Укажи пробег числом'; c.bought = d; c.buyKm = km; firstTerms(c,val('bI'),val('bT')); }});
+  const c = car(); openForm({title:'Машина куплена', body: `${fDate('bD','Дата покупки',tk())}${fNum('bK','Пробег при покупке, км',c.buyKm)}${fPrice(c.price)}${fDate('bI','Страховка до',addM(tk(),12))}<p class="hint">Страховка оформляется в день покупки, дальше раз в год. Проверь дату по полису.</p>${fDate('bT','Техосмотр до (자동차 검사)','')}<p class="hint">Точная дата в техпаспорте или в сервисе Автомобиль 365.</p>`, init: priceHint,
+    save: () => { const d = val('bD'), km = n('bK'), price = n('cPrice'), e = badDate(d); if(e) return e; if(km == null || isNaN(km)) return 'Укажи пробег числом'; if(Number.isNaN(price)) return 'Проверь цену покупки'; c.bought = d; c.buyKm = km; c.price = price || null; firstTerms(c,val('bI'),val('bT')); }});
 }
 function odoForm(){
   const c = car(), l = lastOdo(c); openForm({title:'Пробег', body: `${fNum('oK','Сейчас на одометре, км','', '≈ ' + num(estKm(c)))}<p class="hint">Последняя запись: ${num(l.km)} км, ${fd(l.d)}.</p>${fDate('oD','Дата',tk())}`, init: () => $('oK').focus(),
     save: () => { const d = val('oD'), km = n('oK'), e = badDate(d); if(e) return e; if(!km) return 'Укажи пробег числом'; if(!kmOk(c,d,km)) return false; c.odo.push({id:uid(),d,km}); }});
 }
-function logForm(e, pre = []){
+function logForm(e, pre = [], from = {}){
   const c = car(), sel = e ? e.works : pre;
-  openForm({title: e ? 'Запись в журнале' : 'Новая работа', photos: e && e.photos,
-    body: `${fDate('lD','Дата', e ? e.d : tk())}${fNum('lK','Пробег, км', e ? e.km : '', '≈ ' + num(estKm(c)))}
+  openForm({title: e ? 'Запись в журнале' : 'Новая работа', photos: e ? e.photos : from.photos, added: from.added,
+    body: `${fDate('lD','Дата', e ? e.d : from.d || tk())}${fNum('lK','Пробег, км', e ? e.km : '', '≈ ' + num(estKm(c)))}
       ${fChips('lW','Что сделано',c.works.filter(w => w.on !== false || sel.includes(w.id)).map(w => [w.id,w.name]),sel,true)}${fText('lT','Другая работа', e && e.title,'Например, замена лампы')}
-      ${fText('lP','Где', e && e.place,'블루핸즈, мастерская…')}${fNum('lC','Стоимость, ₩', e ? e.cost : '')}<p class="hint" id="lHint"></p>${fChips('lCat','Категория расхода',[['service','ТО и ремонт'],['tires','Шины']], e ? e.cat || 'service' : 'service')}${fArea('lN','Заметка', e && e.note)}${fPhotos()}`,
+      ${fText('lP','Где', e && e.place,'블루핸즈, мастерская…')}${fNum('lC','Стоимость, ₩', e ? e.cost : from.cost || '')}<p class="hint" id="lHint"></p>${fChips('lCat','Категория расхода',['service','repair','tires'].map(k => [k,catName(k)]), e ? e.cat || 'service' : from.cat || 'service')}${fArea('lN','Заметка', e && e.note)}${fPhotos()}`,
     init: logHint,
     save: ph => { const d = val('lD'), km = n('lK'), cost = n('lC'), works = chips('lW'), title = val('lT'), er = badDate(d); if(er) return er; if(Number.isNaN(km) || Number.isNaN(cost)) return 'Пробег и цена должны быть числами'; if(!works.length && !title) return 'Выбери или напиши, что сделано';
       if(km == null){ const w = c.works.find(x => works.includes(x.id) && x.km); if(w) return `Укажи пробег: по нему считается «${w.name}»`; } else if(!kmOk(c,d,km,e && e.id)) return false;
@@ -278,22 +299,55 @@ function logForm(e, pre = []){
     del: remover(c,'log',e)});
 }
 function logHint(){ const c = car(), p = c.works.filter(w => chips('lW').includes(w.id) && w.price); $('lHint').textContent = p.length ? `Ориентир на 2026 год: ~${won(p.reduce((s,w) => s+w.price,0))}, для Sonata обычно на 10–15% больше.` : ''; }
-function fuelForm(e){
+function fuelForm(e, from = {}){
   const c = car(), last = [...c.fuel].sort((a,b) => a.d < b.d ? 1 : -1)[0];
-  openForm({title:'Заправка', photos: e && e.photos, body: `${fDate('gD','Дата', e ? e.d : tk())}${fNum('gK','Пробег, км', e ? e.km : '', '≈ ' + num(estKm(c)))}
-      <div class="row2">${fNum('gL','Литры', e ? String(e.l).replace('.',',') : '')}${fNum('gP','Цена за литр, ₩', e ? Math.round(e.cost/e.l) : last ? Math.round(last.cost/last.l) : '')}</div>${fNum('gC','Сумма, ₩', e ? e.cost : '')}
+  openForm({title:'Заправка', photos: e ? e.photos : from.photos, added: from.added, body: `${fDate('gD','Дата', e ? e.d : from.d || tk())}${fNum('gK','Пробег, км', e ? e.km : '', '≈ ' + num(estKm(c)))}
+      <div class="row2">${fNum('gL','Литры', e ? String(e.l).replace('.',',') : '')}${fNum('gP','Цена за литр, ₩', e ? Math.round(e.cost/e.l) : last ? Math.round(last.cost/last.l) : '')}</div>${fNum('gC','Сумма, ₩', e ? e.cost : from.cost || '')}
       ${fChips('gF','Бак',[['full','До полного'],['part','Не до полного']], e && !e.full ? 'part' : 'full')}${fChips('gM','Прошлую заправку записал?',[['no','Да'],['miss','Нет, пропустил']], e && e.miss ? 'miss' : 'no')}<p class="hint">Расход считается между двумя заправками до полного бака.</p>${fPhotos()}`,
     init: () => { const calc = () => { const l = n('gL'), p = n('gP'); if(l && p) $('gC').value = Math.round(l*p); }; $('gL').addEventListener('input',calc); $('gP').addEventListener('input',calc); $('gC').addEventListener('input',() => { const l = n('gL'), s = n('gC'); if(l && s) $('gP').value = Math.round(s/l); }); },
     save: ph => { const d = val('gD'), km = n('gK'), l = n('gL'), cost = n('gC'), er = badDate(d); if(er) return er; if(!km) return 'Укажи пробег числом'; if(!l || l > 200) return 'Проверь литры'; if(!cost) return 'Укажи сумму'; if(!kmOk(c,d,km,e && e.id)) return false; upsert(c.fuel,e,{d,km,l,cost,full:chips('gF')[0] !== 'part',miss:chips('gM')[0] === 'miss',photos:ph}); },
     del: remover(c,'fuel',e)});
 }
-function expForm(e, cat){
-  const c = car(); openForm({title:'Расход', photos: e && e.photos, body: `${fDate('eD','Дата', e ? e.d : tk())}${fNum('eC','Сумма, ₩', e ? e.cost : '')}${fChips('eK','Категория',CATS.filter(x => !['fuel','service'].includes(x[0])), e ? e.cat : cat || 'road')}${fText('eN','Что это', e && e.note)}${fPhotos()}`,
-    save: ph => { const d = val('eD'), cost = n('eC'), er = badDate(d); if(er) return er; if(!cost) return 'Укажи сумму'; upsert(c.exp,e,{d,cost,cat:chips('eK')[0] || 'other',note:val('eN'),photos:ph}); }, del: remover(c,'exp',e)});
+function expForm(e, cat, day){
+  const c = car(), cur = e ? e.cat : cat; openForm({title:'Расход', photos: e && e.photos, body: `${fDate('eD','Дата', e ? e.d : day || tk())}${fNum('eC','Сумма, ₩', e ? e.cost : '')}<div id="eBox">${catChips(cur)}</div><div id="eNew" class="hidden">${fText('eNewN','Новая категория','','Например, Аксессуары')}<button type="button" class="btn" style="margin:-4px 0 16px" data-act="cat-add">Добавить категорию</button></div><div id="eHint"></div>${fText('eN','Что это', e && e.note,'Можно не заполнять')}${fPhotos()}`, init: () => { form.isNew = !e; expHint(); },
+    save: ph => { const d = val('eD'), cost = n('eC'), k = chips('eK')[0], er = badDate(d); if(er) return er; if(!cost) return 'Укажи сумму'; if(!k) return 'Выбери категорию'; upsert(c.exp,e,{d,cost,cat:k,note:val('eN'),photos:ph}); }, del: remover(c,'exp',e)});
 }
-function washForm(e){
-  const c = car(); openForm({title:'Мойка', photos: e && e.photos, body: `${fDate('wD','Дата', e ? e.d : tk())}${fChips('wU','Днище (하부세차)',[['no','Без днища'],['yes','С днищем']], (e ? e.under : c.snow) ? 'yes' : 'no')}${fNum('wC','Стоимость, ₩', e ? e.cost : '')}`,
-    save: ph => { const d = val('wD'), cost = n('wC'), er = badDate(d); if(er) return er; if(Number.isNaN(cost)) return 'Проверь стоимость'; const under = chips('wU')[0] === 'yes'; upsert(c.exp,e,{d,cost:cost || 0,cat:'wash',wash:true,under,note:'',photos:ph}); if(under && c.snow && d >= c.snow) delete c.snow; }, del: remover(c,'exp',e)});
+const catChips = v => fChips('eK','Категория',cats(),v).replace(/<\/div>$/,'<button type="button" class="chip" data-act="cat-open">+ Своя</button></div>');
+// Заправку и ремонт можно записать просто суммой, но подсказываем более полезную форму
+function expHint(){
+  const k = chips('eK')[0], b = $('eHint'); if(!form.isNew || !['fuel','service','repair'].includes(k)){ b.innerHTML = ''; return; }
+  b.innerHTML = `<div class="card"><p class="sm" style="margin:0">${k === 'fuel' ? 'Если указать литры и пробег, приложение посчитает расход топлива.' : 'Если записать это как работу, она попадёт в журнал и обновит сроки ТО.'}</p><button type="button" class="btn" data-act="exp-more" data-id="${k}">${k === 'fuel' ? 'Указать литры' : 'Записать как работу'}</button></div>`;
+}
+function expMore(k){ const from = {d:val('eD'), cost:n('eC') || '', cat:k, photos:form.photos, added:form.added}; if(form.busy) return toast('Фото ещё добавляется'); form.added = []; if(k === 'fuel') fuelForm(null,from); else logForm(null,[],from); }
+const sameCat = (name, not) => cats().find(x => x[0] !== not && x[1].toLowerCase() === name.toLowerCase());
+function addCat(){
+  const name = val('eNewN').slice(0,30); if(!name) return toast('Напиши название категории'); let k = (sameCat(name) || [])[0];
+  if(!k){ k = 'c' + uid(); S.cats.push({id:k,name}); if(!save()) return; } $('eBox').innerHTML = catChips(k); $('eNew').classList.add('hidden'); $('eNewN').value = ''; form.dirty = true; expHint();
+}
+const catUse = k => S.cars.reduce((s,c) => s + [...c.exp,...c.log].filter(e => e.cat === k).length, 0);
+function catsScreen(){
+  openForm({title:'Категории', body: `<div class="h">Мои</div><div class="card">${S.cats.map(x => { const q = catUse(x.id); return `<button class="it" data-act="cat" data-id="${x.id}"><div class="r"><span class="t">${esc(x.name)}</span><span class="v muted">${q ? `${q} ${pl(q,'запись','записи','записей')}` : ''} ›</span></div></button>`; }).join('') || '<p class="muted" style="margin:0">Своих категорий пока нет.</p>'}</div><button class="btn p" data-act="cat" data-id="">Добавить категорию</button><div class="h">Готовые</div><div class="card">${CATS.map(x => `<div class="it"><div class="r"><span class="t">${x[1]}</span></div></div>`).join('')}</div>`});
+}
+function catForm(x){
+  openForm({title: x ? 'Категория' : 'Новая категория', body: fText('kaN','Название', x && x.name,'Например, Аксессуары'), init: () => { if(!x) $('kaN').focus(); }, after: catsScreen, delText:'Удалить категорию? Записи останутся и перейдут в «Прочее».',
+    save: () => { const name = val('kaN').slice(0,30); if(!name) return 'Напиши название'; if(sameCat(name, x && x.id)) return 'Такая категория уже есть'; if(x) x.name = name; else S.cats.push({id:'c'+uid(),name}); },
+    del: x && (() => { for(const c of S.cars) for(const e of [...c.exp,...c.log]) if(e.cat === x.id) e.cat = 'other'; S.cats = S.cats.filter(z => z !== x); })});
+}
+// plan — назначенная мойка, которую закрывает эта запись. Без неё берём ближайшую: просроченную или до 3 дней вперёд
+function washForm(e, plan, day){
+  const c = car(), near = !e && !plan ? [...c.plans].sort((a,b) => a.d < b.d ? -1 : 1).find(p => p.d <= addD(tk(),3)) : null, p = plan || near;
+  openForm({title:'Мойка', photos: e && e.photos, body: `${fDate('wD','Дата', e ? e.d : day || tk())}${fChips('wU','Днище (하부세차)',[['no','Без днища'],['yes','С днищем']], (e ? e.under : c.snow || (p && p.under)) ? 'yes' : 'no')}${fNum('wC','Стоимость, ₩', e ? e.cost : '')}${p ? `<p class="hint">Отметит выполненной мойку, назначенную на ${fd(p.d)}${p.every ? ', и назначит следующую' : ''}.</p>` : ''}`,
+    save: ph => { const d = val('wD'), cost = n('wC'), er = badDate(d); if(er) return er; if(Number.isNaN(cost)) return 'Проверь стоимость'; const under = chips('wU')[0] === 'yes'; upsert(c.exp,e,{d,cost:cost || 0,cat:'wash',wash:true,under,note:'',photos:ph}); if(under && c.snow && d >= c.snow) delete c.snow;
+      if(p && (plan || d >= addD(p.d,-3))){ if(p.every) p.d = addD(d,p.every); else c.plans = c.plans.filter(x => x !== p); } }, del: remover(c,'exp',e)});
+}
+function planForm(p, day){
+  const c = car(), w = washes(c)[0], T = tk(), next = w && addD(w.d,14) > T ? addD(w.d,14) : addD(T,1);
+  openForm({title: p ? 'Назначенная мойка' : 'Назначить мойку', body: `${p ? `<div class="card"><b>${fd(p.d)}</b><br><span class="${p.d < T ? 'bad' : 'muted'}">${leftDays(diff(T,p.d))}</span>${c.bought ? `<button class="btn p" data-act="wplan-done" data-id="${p.id}">Помыл</button>` : ''}</div>` : ''}
+      ${fDate('qD', p ? 'Новая дата' : 'Дата', p ? p.d : day || next)}<div class="chips" style="margin:-4px 0 14px">${[['1','На день позже'],['7','На неделю позже']].map(([k,t]) => `<button type="button" class="chip" data-act="shift" data-id="${k}">${t}</button>`).join('')}</div>
+      ${fChips('qU','Днище (하부세차)',[['no','Без днища'],['yes','С днищем']], p && p.under ? 'yes' : 'no')}${fChips('qE','Повтор',REP, String(p && p.every || 0))}<p class="hint">С повтором следующая мойка назначится сама, считая от дня, когда ты помыл. Перенос даты сдвигает и следующие.</p>${fText('qN','Заметка', p && p.note,'Например, где мыть')}`,
+    save: () => { const d = val('qD'), every = +chips('qE')[0] || null; if(!isDate(d)) return 'Укажи дату'; if(d < T && !(p && p.d === d)) return 'Эта дата уже прошла';
+      if(p && c.cal && c.cal.m && (p.d !== d || (p.every || null) !== every)) delete c.cal.m['wp-'+p.id]; upsert(c.plans,p,{d,every,under:chips('qU')[0] === 'yes',note:val('qN')}); },
+    del: remover(c,'plans',p), delText:'Убрать эту мойку из плана?'});
 }
 function workForm(w){
   const c = car(), r = w && calcWork(c,w), b = w && w.base;
@@ -306,16 +360,16 @@ function workForm(w){
 }
 const TK = [['ins','Страховка'],['check','Техосмотр'],['fine','Штраф'],['other','Другое']];
 const TDEF = {ins:['Продлить страховку',12,14],check:['Техосмотр (자동차 검사)',24,30],fine:['Оплатить штраф','',7],other:['','',14]};
-function termForm(t, kind = 'ins'){
+function termForm(t, kind = 'ins', day = ''){
   const c = car(), df = TDEF[t ? t.kind : kind];
-  openForm({title: t ? 'Срок' : 'Новый срок', photos: t && t.photos, body: `${t ? `<div class="card"><b>${esc(t.name)}</b><br><span class="muted">${fd(t.d)}, ${leftDays(diff(tk(),t.d))}</span><button class="btn p" data-act="term-done" data-id="${t.id}">${t.kind === 'fine' ? 'Оплачено' : 'Готово'}</button></div>` : ''}${fChips('tK','Вид',TK, t ? t.kind : kind)}${fText('tN','Название', t ? t.name : df[0])}${fDate('tD','Срок', t ? t.d : '')}<div class="row2">${fNum('tE','Повтор, месяцев', t ? t.every || '' : df[1],'нет')}${fNum('tL','Напомнить за, дней', t ? t.lead : df[2])}</div>${fNum('tC','Сумма, ₩', t ? t.cost || '' : '')}${fPhotos()}`,
+  openForm({title: t ? 'Срок' : 'Новый срок', photos: t && t.photos, body: `${t && !t.done ? `<div class="card"><b>${esc(t.name)}</b><br><span class="muted">${fd(t.d)}, ${leftDays(diff(tk(),t.d))}</span><button class="btn p" data-act="term-done" data-id="${t.id}">${t.kind === 'fine' ? 'Оплачено' : 'Готово'}</button></div>` : ''}${fChips('tK','Вид',TK, t ? t.kind : kind)}${fText('tN','Название', t ? t.name : df[0])}${fDate('tD','Срок', t ? t.d : day)}<div class="row2">${fNum('tE','Повтор, месяцев', t ? t.every || '' : df[1],'нет')}${fNum('tL','Напомнить за, дней', t ? t.lead : df[2])}</div>${fNum('tC','Сумма, ₩', t ? t.cost || '' : '')}${fPhotos()}`,
     save: ph => { const name = val('tN'), d = val('tD'), ev = n('tE'), ld = n('tL'), cost = n('tC'); if(!name) return 'Напиши название'; if(!isDate(d)) return 'Укажи срок'; if([ev,ld,cost].some(Number.isNaN)) return 'Проверь числа'; upsert(c.terms,t,{kind:chips('tK')[0] || 'other',name,d,every:ev ? Math.round(ev) : null,lead:Math.round(ld ?? 14),cost:cost || null,photos:ph}); }, del: remover(c,'terms',t)});
 }
 function paidForm(title, cat, next, cost, onSave){
   const c = car(); openForm({title:'Готово', body: `<p style="font-weight:700">${esc(title)}</p>${fDate('pD','Когда сделано',tk())}${fNum('pC','Сколько заплатил, ₩',cost || '','можно пропустить')}${next ? fDate('pN','Следующий срок',next) : ''}`,
-    save: () => { const d = val('pD'), x = n('pC'), er = badDate(d); if(er) return er; if(Number.isNaN(x)) return 'Проверь сумму'; const nx = next ? val('pN') : ''; if(next && !isDate(nx)) return 'Укажи следующий срок'; if(x) c.exp.push({id:uid(),d,cost:x,cat,note:title,photos:[]}); onSave(nx); }});
+    save: () => { const d = val('pD'), x = n('pC'), er = badDate(d); if(er) return er; if(Number.isNaN(x)) return 'Проверь сумму'; const nx = next ? val('pN') : ''; if(next && !isDate(nx)) return 'Укажи следующий срок'; if(x) c.exp.push({id:uid(),d,cost:x,cat,note:title,photos:[]}); onSave(nx,d,x); }});
 }
-function termDone(id){ const c = car(), t = c.terms.find(x => x.id === id); if(!t) return; paidForm(t.name, t.kind, t.every ? addM(t.d,t.every) : '', t.cost, nx => { if(t.every) t.d = nx; else t.done = tk(); }); }
+function termDone(id){ const c = car(), t = c.terms.find(x => x.id === id); if(!t) return; paidForm(t.name, t.kind, t.every ? addM(t.d,t.every) : '', t.cost, (nx,d,x) => { if(t.every) t.d = nx; else { t.done = d; t.paid = !!x; } }); }
 function taxSheet(id){ const [y,k] = id.split('|'), nm = {y:'Автоналог за год',h1:'Автоналог, 1-й платёж',h2:'Автоналог, 2-й платёж'}[k] + ' ' + y;
   sheet(`<h2>${nm}</h2><p class="muted">${k === 'y' ? 'Если оплатить в январе сразу за год, будет скидка, а платежи в июне и декабре не понадобятся.' : 'Если уже оплатил за весь год, выбери это, и напоминания за этот год исчезнут.'}</p><button class="btn p" data-act="tax-pay" data-id="${id}">Оплатил</button>${k !== 'y' ? `<button class="btn" data-act="tax-year" data-id="${y}">Уже оплачен за весь год</button>` : ''}<button class="btn" data-act="tax-skip" data-id="${id}">${k === 'y' ? 'Буду платить в июне и декабре' : 'Не нужно платить'}</button><button class="btn" data-act="close">Закрыть</button>`); }
 const setTax = (y,k,v) => { const c = car(); c.tax[y] = {...(c.tax[y] || {}), [k]:v}; };
@@ -356,12 +410,36 @@ const ic = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
 const TABS = [['home','Скоро',ic('<path d="M4 16v-4l2-5.5A2 2 0 0 1 8 5h8a2 2 0 0 1 2 1.5L20 12v4zM4 12h16M6 16v2.5M18 16v2.5M7.5 14h.1M16.5 14h.1"/>')],['to','ТО',ic('<path d="M14.5 6.5a4 4 0 0 1 5-1l-2.7 2.7 1 2 2.2.4L21 8.5a4.2 4.2 0 0 1-5.7 4.6L8 20.4a2 2 0 0 1-3-3l7.300-7.200a4 4 0 0 1 2.200-3.700z"/>')],['cost','Расходы',ic('<path d="M4 20V11M10 20V5M16 20v-7M21 20H2"/>')],['docs','Документы',ic('<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>')],['more','Ещё',ic('<path d="M4 7h16M4 12h16M4 17h16"/>')]];
 const itemRow = (x,bar=true) => `<button class="it" data-act="${x.act}" data-id="${esc(x.id)}"><div class="r"><span class="t">${esc(x.title)}</span><span class="v ${x.st === 'late' ? 'bad' : x.st === 'soon' ? 'wrn' : x.due ? '' : 'muted'}">${esc(x.left)}</span></div>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}${bar && x.due ? `<div class="bar"><i class="${x.st}" style="width:${Math.round(Math.min(1,Math.max(.02,x.frac))*100)}%"></i></div>` : ''}</button>`;
 const head = (t,sub='') => `<div class="top"><div><h1>${t}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${S.cars.length > 1 ? `<button class="pill" data-act="cars">${esc(car().name.slice(0,16))} ▾</button>` : ''}</div>`;
-function calStale(c){ const m = c.cal && c.cal.m; if(!m) return false; return items(c).some(x => !['wash','snow'].includes(x.key) && x.n >= 0 && (!m[x.key] || Math.abs(diff(m[x.key],x.due)) > 10)); }
+const evRow = x => `<button class="it" data-act="${x.act}" data-id="${esc(x.id)}"><div class="r"><i class="dot ${x.done ? 'd' : x.late ? 'l' : 'p'}"></i><span class="t">${esc(x.title)}</span><span class="v">${x.cost ? won(x.cost) : x.late ? '<span class="bad">просрочено</span>' : ''}</span></div>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</button>`;
+function viewCal(c){
+  const T = tk(), y = ui.cy, m = ui.cm, pre = `${y}-${pad(m+1)}`, last = new Date(y,m+1,0).getDate(), shift = (new Date(y,m,1).getDay()+6)%7, E = calEvents(c,`${pre}-${pad(last)}`).filter(x => x.d.startsWith(pre)), by = {};
+  for(const x of E) (by[x.d] = by[x.d] || []).push(x);
+  if(ui.cd && !ui.cd.startsWith(pre)) ui.cd = null; const sum = E.reduce((s,x) => s + (x.done && !x.buy && x.cost || 0),0);
+  const cells = Array.from({length:last},(_,i) => { const k = `${pre}-${pad(i+1)}`, l = by[k] || [], dots = [l.some(x => x.late) && 'l', l.some(x => !x.done && !x.late) && 'p', l.some(x => x.done) && 'd'].filter(Boolean); return `<button class="${k === ui.cd ? 'on' : ''} ${k === T ? 'now' : ''}" data-act="cal-day" data-id="${k}" aria-pressed="${k === ui.cd}" aria-label="${i+1} ${MG[m]}${l.length ? `, записей: ${l.length}` : ''}"><b>${i+1}</b><span>${dots.map(d => `<i class="dot ${d}"></i>`).join('')}</span></button>`; });
+  let h = `<div class="card"><div class="mon"><button class="sbtn g" data-act="cal-step" data-id="-1" aria-label="Прошлый месяц">‹</button><b>${MN[m]} ${y}</b><button class="sbtn g" data-act="cal-step" data-id="1" aria-label="Следующий месяц">›</button></div><div class="cal">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x => `<em>${x}</em>`).join('')}${'<u></u>'.repeat(shift)}${cells.join('')}</div><div class="leg"><span><i class="dot p"></i>план</span><span><i class="dot d"></i>сделано и траты</span><span><i class="dot l"></i>просрочено</span></div></div>`;
+  h += `<div class="card"><div class="r" style="display:flex;justify-content:space-between;gap:10px"><span>Траты за месяц</span><b>${won(sum)}</b></div></div>`;
+  if(ui.cd){ const k = ui.cd, btn = (a,t,x='') => `<button class="btn" data-act="${a}" data-id="" data-d="${k}" ${x}>${t}</button>`;
+    h += `<div class="h">${pk(k).getDate()} ${MG[m]}<button data-act="cal-day" data-id="${k}">Весь месяц</button></div><div class="card">${(by[k] || []).map(evRow).join('') || '<p class="muted" style="margin:0">На этот день ничего нет.</p>'}</div><div class="row2">${k <= T && c.bought ? btn('exp','+ Расход') : ''}${k >= T ? btn('term','+ Дело','data-kind="other"') + btn('wplan','+ Мойка') : ''}</div>`; }
+  else h += `<div class="h">Весь месяц</div>${Object.keys(by).length ? Object.keys(by).sort().map(k => `<div class="flab">${pk(k).getDate()} ${MG[m]}</div><div class="card">${by[k].map(evRow).join('')}</div>`).join('') : '<div class="card muted">В этом месяце ничего нет.</div>'}`;
+  return h;
+}
+function viewWash(c){
+  const P = planItems(c).sort((a,b) => a.n-b.n), W = washes(c), y = tk().slice(0,4), Y = W.filter(x => x.d.startsWith(y)), sum = Y.reduce((s,x) => s + (x.cost || 0),0);
+  let h = `<div class="h">Назначены</div><div class="card">${P.map(x => itemRow(x)).join('') || '<p class="muted" style="margin:0">Мойки пока не назначены. По плану для Sonata: раз в 2 недели, осенью можно раз в 3.</p>'}</div>`;
+  if(P.length) h += '<p class="muted sm" style="margin:-4px 2px 8px">Нажми на мойку, чтобы перенести дату.</p>';
+  h += '<button class="btn p" data-act="wplan" data-id="">Назначить мойку</button>';
+  if(c.bought) h += `<div class="row2"><button class="btn" data-act="wash" data-id="">Помыл</button><button class="btn" data-act="snow">${c.snow ? 'Снег отмечен' : 'Был снег'}</button></div>${c.snow ? '<p class="muted sm">После снега помой днище: соль разъедает кузов.</p>' : ''}`;
+  if(W.length) h += `<div class="h">Уже помыто</div><p class="muted sm" style="margin:-4px 2px 10px">В ${y} году: ${Y.length}, на ${won(sum)}</p><div class="card">${W.slice(0,100).map(x => `<button class="it" data-act="wash" data-id="${x.id}"><div class="r"><span class="t">${fd(x.d)}</span><span class="v">${x.cost ? won(x.cost) : ''}</span></div><small>${x.under ? 'С днищем' : 'Без днища'}</small></button>`).join('')}</div>`;
+  return h;
+}
+function calStale(c){ const m = c.cal && c.cal.m; if(!m) return false; return items(c).some(x => !['wash','snow'].includes(x.key) && x.n >= 0 && (!m[x.key] || x.act !== 'wplan' && Math.abs(diff(m[x.key],x.due)) > 10)); }
 function viewHome(c){
-  const l = lastOdo(c), old = diff(l.d,tk()), all = items(c), e = ecoState(c), m = now0().getMonth()+1; let h = head(esc(c.name), [c.year, c.plate && esc(c.plate)].filter(Boolean).join(' · '));
-  if(!c.bought){ const q = listState(c,LISTS[0]); h += `<div class="card banner"><b>Машина ещё не куплена</b><p>До оплаты проверь страховую историю, отзывные кампании и шины. Сроки начнут считаться с даты покупки.</p><button class="btn p" data-act="bought">Машина куплена</button><button class="btn" data-act="list" data-id="buy">Чек-лист покупки: ${q.done} из ${LISTS[0].items.length}</button></div>`; if(all.length) h += `<div class="card">${all.slice(0,3).map(x => itemRow(x)).join('')}</div>`; return h; }
+  const l = lastOdo(c), old = diff(l.d,tk()), all = items(c), e = ecoState(c), m = now0().getMonth()+1; let h = head(esc(c.name), [c.year, c.plate && esc(c.plate)].filter(Boolean).join(' · ')) + `<div class="seg">${[['main','Главное'],['cal','Календарь'],['wash','Мойки']].map(([k,t]) => `<button class="${ui.hs===k?'on':''}" data-act="hs" data-id="${k}">${t}</button>`).join('')}</div>`;
+  if(ui.hs === 'cal') return h + viewCal(c); if(ui.hs === 'wash') return h + viewWash(c);
+  const top = all.filter(x => x.act !== 'wplan' || x.n <= 3).slice(0,3);
+  if(!c.bought){ const q = listState(c,LISTS[0]); h += `<div class="card banner"><b>Машина ещё не куплена</b><p>До оплаты проверь страховую историю, отзывные кампании и шины. Сроки начнут считаться с даты покупки.</p><button class="btn p" data-act="bought">Машина куплена</button><button class="btn" data-act="list" data-id="buy">Чек-лист покупки: ${q.done} из ${LISTS[0].items.length}</button></div>`; if(top.length) h += `<div class="card">${top.map(x => itemRow(x)).join('')}</div>`; return h; }
   h += `<div class="card ${old >= 14 ? 'banner' : ''}"><div class="odo"><div class="n"><b>${old ? '≈ ' : ''}${num(estKm(c))} км</b><div class="muted sm">${old >= 14 ? `Пробег не обновлялся ${days(old)}` : `Записано ${num(l.km)} км, ${old ? fd(l.d) : 'сегодня'}`}</div></div><button class="sbtn" data-act="odo">Обновить</button></div></div>`;
-  h += `<div class="h">Ближайшие дела${all.length > 3 ? `<button data-act="all">Все: ${all.length}</button>` : ''}</div><div class="card">${all.slice(0,3).map(x => itemRow(x)).join('') || '<p class="muted">Срочных дел нет.</p>'}</div>`;
+  h += `<div class="h">Ближайшие дела${all.length > top.length ? `<button data-act="all">Все: ${all.length}</button>` : ''}</div><div class="card">${top.map(x => itemRow(x)).join('') || '<p class="muted">Срочных дел нет.</p>'}</div>`;
   if(e && e.bad) h += `<div class="card"><b class="wrn">Расход топлива вырос</b><p class="sm" style="margin:4px 0 0">Последний раз ${e.last.toFixed(1).replace('.',',')} км/л, обычно ${e.avg.toFixed(1).replace('.',',')}. Проверь давление в шинах и воздушный фильтр. Зимой и в пробках расход тоже растёт.</p></div>`;
   if(calStale(c)) h += `<div class="card banner"><b>Сроки изменились</b><p>В Календаре остались старые даты.</p><button class="btn p" data-act="cal">Обновить напоминания</button></div>`;
   else if(!c.cal) h += `<div class="card banner"><b>Включи напоминания</b><p>Добавь сроки в Календарь iPhone, и он напомнит заранее.</p><button class="btn p" data-act="cal">Добавить в Календарь</button></div>`;
@@ -369,7 +447,7 @@ function viewHome(c){
   const chk = LISTS.filter(x => x.every).map(x => ({x, last:(c.checks[x.id] || {}).last})).filter(o => !o.last || diff(o.last,tk()) >= o.x.every);
   if(chk.length) h += `<div class="h">Проверить самому</div><div class="card">${chk.map(o => `<button class="it" data-act="list" data-id="${o.x.id}"><div class="r"><span class="t">${o.x.name}</span><span class="v muted">${o.x.sub}</span></div><small>${o.last ? 'Последний раз ' + fd(o.last) : 'Ещё не отмечал'}</small></button>`).join('')}</div>`;
   const ms = c.checks[monthKey()] || {}; h += `<div class="h">${MN[m-1]}: что сделать</div><div class="card">${MONTHS_DO[m].map((t,i) => `<button class="chk ${ms[t]?'on':''}" data-act="mcheck" data-i="${i}" aria-pressed="${!!ms[t]}"><i>✓</i><span>${esc(t)}</span></button>`).join('')}</div>`;
-  const w = washes(c)[0]; h += `<div class="card"><b>Мойка</b> <span class="muted sm">${w ? `последняя ${fd(w.d)}` : 'ещё не отмечена'}</span><div class="row2"><button class="btn" data-act="wash" data-id="">Помыл</button><button class="btn" data-act="snow">${c.snow ? 'Снег отмечен' : 'Был снег'}</button></div></div>`;
+  const w = washes(c)[0], np = [...c.plans].sort((a,b) => a.d < b.d ? -1 : 1)[0]; h += `<div class="card"><b>Мойка</b> <span class="muted sm">${w ? `последняя ${fd(w.d)}` : 'ещё не отмечена'}${np ? `, следующая ${fd(np.d)}` : ''}</span><div class="row2"><button class="btn" data-act="wash" data-id="">Помыл</button><button class="btn" data-act="snow">${c.snow ? 'Снег отмечен' : 'Был снег'}</button></div></div>`;
   return h;
 }
 function viewTo(c){
@@ -389,11 +467,12 @@ function viewCost(c){
   let h = head('Расходы') + `<div class="seg">${[['month','Месяц'],['year','Год'],['all','Всё время']].map(([k,t]) => `<button class="${ui.per===k?'on':''}" data-act="per" data-id="${k}">${t}</button>`).join('')}</div>`;
   h += `<div class="card">${ui.per !== 'all' ? `<div class="r" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><button class="sbtn g" data-act="step" data-id="-1" aria-label="Раньше">‹</button><b>${ui.per === 'year' ? ui.y : MN[ui.m] + ' ' + ui.y}</b><button class="sbtn g" data-act="step" data-id="1" aria-label="Позже">›</button></div>` : ''}<div class="big">${won(sum)}</div><div class="stats"><div><b>${ui.per === 'month' ? num(km) + ' км' : won(sum/mons)}</b><span>${ui.per === 'month' ? 'проехал' : 'в среднем за месяц'}</span></div><div><b>${km >= 50 && sum ? won(sum/km) : '—'}</b><span>на 1 км</span></div><div><b>${e ? e.last.toFixed(1).replace('.',',') + ' км/л' : '—'}</b><span>последний расход</span></div><div><b>${e && e.avg ? e.avg.toFixed(1).replace('.',',') + ' км/л' : '—'}</b><span>обычный расход</span></div></div></div>`;
   if(ui.per !== 'all'){ const v = MN.map((_,i) => all.filter(x => x.d.startsWith(`${ui.y}-${pad(i+1)}`)).reduce((s,x) => s+x.cost,0)), mx = Math.max(...v); if(mx) h += `<div class="card"><b>${ui.y} по месяцам</b><div class="muted sm" style="margin-bottom:8px">Нажми на столбик, чтобы открыть месяц. Самый высокий: ${won(mx)}</div><div class="chart">${v.map((x,i) => `<button class="${ui.per === 'year' || i === ui.m ? 'on' : ''}" data-act="bar" data-id="${i}" title="${MN[i]}: ${won(x)}" aria-label="${MN[i]}: ${won(x)}"><i style="height:${x ? Math.max(2,x/mx*100) : 0}%"></i></button>`).join('')}</div><div class="cx">${MN.map(x => `<span>${x[0]}</span>`).join('')}</div></div>`; }
-  const by = CATS.map(([k,t]) => ({t, s:L.filter(x => x.cat === k).reduce((q,x) => q+x.cost,0)})).filter(x => x.s).sort((x,y) => y.s-x.s);
-  if(by.length) h += `<div class="h">По категориям</div><div class="card">${by.map(x => `<div class="it"><div class="r"><span class="t">${x.t}</span><span class="v">${won(x.s)} · ${Math.round(x.s/sum*100)}%</span></div><div class="bar"><i style="width:${Math.max(1,x.s/by[0].s*100)}%"></i></div></div>`).join('')}</div>`;
+  const by = cats().map(([k,t]) => ({t, s:L.filter(x => x.cat === k).reduce((q,x) => q+x.cost,0)})).filter(x => x.s).sort((x,y) => y.s-x.s);
+  if(by.length) h += `<div class="h">По категориям</div><div class="card">${by.map(x => `<div class="it"><div class="r"><span class="t">${esc(x.t)}</span><span class="v">${won(x.s)} · ${Math.round(x.s/sum*100)}%</span></div><div class="bar"><i style="width:${Math.max(1,x.s/by[0].s*100)}%"></i></div></div>`).join('')}</div>`;
   const ec = Object.fromEntries(economy(c).map(x => [x.id,x.v]));
-  h += `<div class="h">Записи</div>${L.length ? `<div class="card">${L.slice(0,200).map(x => `<button class="it" data-act="${x.act}" data-id="${x.id}"><div class="r"><span class="t">${esc(x.title)}</span><span class="v">${won(x.cost)}</span></div><small>${fd(x.d)} · ${catName(x.cat)}${ec[x.id] ? ` · ${ec[x.id].toFixed(1).replace('.',',')} км/л` : ''}</small></button>`).join('')}</div>` : '<div class="card muted">За это время записей нет. Добавь заправку или расход кнопкой «+».</div>'}`;
-  return h + '<p class="muted sm">Цена самой машины в расходы не входит.</p>';
+  h += `<div class="h">Записи</div>${L.length ? `<div class="card">${L.slice(0,200).map(x => `<button class="it" data-act="${x.act}" data-id="${x.id}"><div class="r"><span class="t">${esc(x.title)}</span><span class="v">${won(x.cost)}</span></div><small>${fd(x.d)} · ${esc(catName(x.cat))}${ec[x.id] ? ` · ${ec[x.id].toFixed(1).replace('.',',')} км/л` : ''}</small></button>`).join('')}</div>` : '<div class="card muted">За это время записей нет. Добавь заправку или расход кнопкой «+».</div>'}`;
+  h += '<button class="btn" data-act="cats">Категории расходов</button>'; const total = all.reduce((s,x) => s+x.cost,0);
+  return h + `<div class="h">Покупка машины${c.price ? '<button data-act="car-edit">Изменить</button>' : ''}</div>` + (c.price ? `<div class="card"><div class="it"><div class="r"><span class="t">Цена покупки</span><span class="v">${won(c.price)}</span></div></div><div class="it"><div class="r"><span class="t">Вместе со всеми расходами</span><span class="v"><b>${won(c.price+total)}</b></span></div></div></div><p class="muted sm">Цена машины не входит в итоги за месяц и год.</p>` : '<button class="btn" style="margin-top:0" data-act="car-edit">Указать цену покупки</button>');
 }
 function viewDocs(c){
   const t = [...taxItems(c), ...termItems(c)].sort((a,b) => a.n-b.n), has = k => c.terms.some(x => x.kind === k && !x.done);
@@ -406,7 +485,7 @@ function viewMore(c){
   const row = (a,t,s) => `<button class="it" data-act="${a}"><div class="r"><span class="t">${t}</span><span class="v muted">›</span></div><small>${s}</small></button>`;
   return head('Ещё') + `<div class="card">${row('lamps','Что за лампочка?','Значки на приборной панели и что делать')}${row('lists','Чек-листы','Покупка, зима, лето, дальняя поездка, продажа')}${row('tires','Шины','Комплекты, протектор, возраст, ротация')}${row('guide','Памятка','Когда сразу в сервис, правила мойки, где чинить')}</div>
     <div class="card">${row('cal','Напоминания в Календарь',c.cal ? 'Добавлены ' + fd(c.cal.at) : 'Ещё не добавлены')}${row('pdf','История в PDF','Для продажи: все работы с датами и пробегом')}</div>
-    <div class="card">${row('cars','Мои машины',S.cars.map(x => esc(x.name)).join(', '))}${row('car-edit','Данные машины','Название, номер, VIN, пробег в год')}</div>
+    <div class="card">${row('cars','Мои машины',S.cars.map(x => esc(x.name)).join(', '))}${row('car-edit','Данные машины','Название, номер, VIN, цена покупки')}</div>
     <div class="card">${row('backup','Сохранить копию',S.backupAt ? 'Последняя ' + fd(dk(new Date(S.backupAt))) : 'Копии ещё нет')}${row('restore','Восстановить из копии','Заменит данные на этом устройстве')}</div><p class="muted sm" style="text-align:center">Машина · версия ${VER}</p>`;
 }
 function render(){
@@ -422,8 +501,8 @@ function ics(c){
   const T = tk(), stamp = new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+/,''), seq = Math.floor(Date.now()/1000) - 1.7e9, ev = [], m = {};
   const add = (key,d,t,desc,al,rule) => { const f = d.replace(/-/g,''); ev.push('BEGIN:VEVENT',`UID:${c.id}-${key}@mashina`,`DTSTAMP:${stamp}`,`SEQUENCE:${seq}`,`DTSTART:${f}T090000`,'DURATION:PT15M',...(rule ? [rule] : []),`SUMMARY:${icsEsc(t)}`,`DESCRIPTION:${icsEsc(desc)}`); for(const x of al) ev.push('BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${icsEsc(t)}`,`TRIGGER:${x ? `-P${x}D` : 'PT0M'}`,'END:VALARM'); ev.push('END:VEVENT'); };
   for(const x of items(c)){
-    if(['wash','snow'].includes(x.key)) continue; m[x.key] = x.due; const t = x.act === 'term' && c.terms.find(z => z.id === x.id), lead = t ? t.lead : x.act === 'tax' ? 14 : 7, d = x.due > T ? x.due : addD(T,1), left = diff(T,d);
-    add(x.key, d, `${c.name}: ${x.title}`, x.sub, (z => z.length ? z : [0])([...new Set([lead,1])].filter(q => q > 0 && q < left)));
+    if(['wash','snow'].includes(x.key)) continue; m[x.key] = x.due; const t = x.act === 'term' && c.terms.find(z => z.id === x.id), p = x.act === 'wplan' && c.plans.find(z => z.id === x.id), lead = t ? t.lead : x.act === 'tax' ? 14 : p ? 1 : 7, d = x.due > T ? x.due : addD(T,1), left = diff(T,d);
+    add(x.key, d, `${c.name}: ${x.title}`, x.sub, (z => z.length ? z : [0])([...new Set([lead,1])].filter(q => q > 0 && q < left)), p && p.every ? `RRULE:FREQ=DAILY;INTERVAL=${p.every}` : '');
   }
   if(c.bought) add('odo', addD(T,14), `${c.name}: записать пробег`, 'Открой «Машину» и нажми «Обновить»', [0], 'RRULE:FREQ=WEEKLY;INTERVAL=2');
   return {m, text:['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Mashina//RU','CALSCALE:GREGORIAN','METHOD:PUBLISH',...ev,'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n'};
@@ -484,18 +563,22 @@ async function restore(text){
 /* ===== Нажатия ===== */
 const find = (k,id) => car()[k].find(x => x.id === id) || null;
 const A = {
-  tab: t => { ui.tab = t.dataset.id; render(); scrollTo(0,0); }, seg: t => { ui.seg = t.dataset.id; render(); }, per: t => { ui.per = t.dataset.id; render(); },
+  hs: t => { ui.hs = t.dataset.id; if(ui.hs === 'cal'){ const d = now0(); ui.cy = d.getFullYear(); ui.cm = d.getMonth(); ui.cd = tk(); } render(); },
+  'cal-step': t => { const d = new Date(ui.cy,ui.cm + +t.dataset.id,1); ui.cy = d.getFullYear(); ui.cm = d.getMonth(); ui.cd = null; render(); }, 'cal-day': t => { ui.cd = ui.cd === t.dataset.id ? null : t.dataset.id; render(); },
+  wplan: t => planForm(find('plans',t.dataset.id), t.dataset.d), 'wplan-done': t => washForm(null, find('plans',t.dataset.id)), shift: t => { const d = val('qD'); if(isDate(d)){ $('qD').value = addD(d,+t.dataset.id); form.dirty = true; } },
+  cats: catsScreen, cat: t => catForm(S.cats.find(x => x.id === t.dataset.id)), 'cat-open': () => { $('eNew').classList.remove('hidden'); $('eNewN').focus(); }, 'cat-add': addCat, 'exp-more': t => expMore(t.dataset.id),
+  tab: t => { ui.tab = t.dataset.id; if(ui.tab === 'home') ui.hs = 'main'; render(); scrollTo(0,0); }, seg: t => { ui.seg = t.dataset.id; render(); }, per: t => { ui.per = t.dataset.id; render(); },
   step: t => { const s = +t.dataset.id; if(ui.per === 'year') ui.y += s; else { const d = new Date(ui.y,ui.m+s,1); ui.y = d.getFullYear(); ui.m = d.getMonth(); } render(); },
   bar: t => { ui.per = 'month'; ui.m = +t.dataset.id; render(); },
   chip: t => { const g = t.parentElement; if(g.dataset.multi) t.classList.toggle('on'); else g.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === t)); g.querySelectorAll('.chip').forEach(x => x.setAttribute('aria-pressed',x.classList.contains('on'))); if(form) form.dirty = true;
-    if(g.id === 'cBuy') buyToggle(); if(g.id === 'lW'){ if(t.dataset.v === 'oil' && t.classList.contains('on')){ const i = g.querySelector('[data-v=insp]'); if(i){ i.classList.add('on'); i.setAttribute('aria-pressed',true); } } logHint(); }
+    if(g.id === 'cBuy') buyToggle(); if(g.id === 'eK') expHint(); if(g.id === 'lW'){ if(t.dataset.v === 'oil' && t.classList.contains('on')){ const i = g.querySelector('[data-v=insp]'); if(i){ i.classList.add('on'); i.setAttribute('aria-pressed',true); } } logHint(); }
     if(g.id === 'tK' && !form.title.startsWith('Срок')){ const d = TDEF[t.dataset.v]; if(!val('tN') || Object.values(TDEF).some(q => q[0] === val('tN'))) $('tN').value = d[0]; $('tE').value = d[1]; $('tL').value = d[2]; } },
-  cancel: cancelForm, save: saveForm, del: () => { if(!confirm(form.delText || 'Удалить запись? Отменить это нельзя.')) return; form.del(); delP(form.added); if(save()){ closeForm(); toast('Удалено'); } },
+  cancel: cancelForm, save: saveForm, del: () => { if(!confirm(form.delText || 'Удалить запись? Отменить это нельзя.')) return; form.del(); delP(form.added); const after = form.title === 'Категория' ? form.after : null; if(save()){ closeForm(); toast('Удалено'); if(after) after(); } },
   close: closeSheet, bd: (t,e) => { if(e.target === t) closeSheet(); },
-  add: () => { const c = car(); if(!c.bought) return toast('Сначала отметь, что машина куплена'); sheet(`<h2>Добавить</h2><div class="grid">${[['odo','Пробег','с одометра'],['fuel','Заправка','литры и сумма'],['log','Работа','ТО или ремонт'],['wash','Мойка',''],['exp','Расход','парковка, шины…'],['fine','Штраф','со сроком оплаты']].map(([a,t,s]) => `<button data-act="${a}" data-id="">${t}<small>${s}</small></button>`).join('')}</div><button class="btn" data-act="close">Закрыть</button>`); },
-  odo: odoForm, bought: boughtForm, fuel: t => fuelForm(find('fuel',t.dataset.id)), log: t => logForm(find('log',t.dataset.id)), exp: t => expForm(find('exp',t.dataset.id)), wash: t => washForm(find('exp',t.dataset.id)), fine: () => termForm(null,'fine'),
+  add: () => { const c = car(); if(!c.bought) return toast('Сначала отметь, что машина куплена'); sheet(`<h2>Добавить</h2><div class="grid">${[['odo','Пробег','с одометра'],['fuel','Заправка','литры и сумма'],['log','Работа','ТО или ремонт'],['wash','Мойка',''],['exp','Расход','Hi-pass, налог, ремонт…'],['fine','Штраф','со сроком оплаты'],['term','Дело','с датой и напоминанием'],['wplan','План мойки','назначить дату']].map(([a,t,s]) => `<button data-act="${a}" data-id="">${t}<small>${s}</small></button>`).join('')}</div><button class="btn" data-act="close">Закрыть</button>`); },
+  odo: odoForm, bought: boughtForm, fuel: t => fuelForm(find('fuel',t.dataset.id)), log: t => logForm(find('log',t.dataset.id)), exp: t => expForm(find('exp',t.dataset.id), undefined, t.dataset.d), wash: t => washForm(find('exp',t.dataset.id)), fine: () => termForm(null,'fine'),
   base: t => logForm(null,t.dataset.id.split(',')), work: t => workForm(find('works',t.dataset.id)), 'done-work': t => logForm(null,t.dataset.id === 'oil' ? ['oil','insp'] : [t.dataset.id]),
-  term: t => termForm(find('terms',t.dataset.id), t.dataset.kind || 'other'), 'term-done': t => termDone(t.dataset.id), tax: t => taxSheet(t.dataset.id),
+  term: t => termForm(find('terms',t.dataset.id), t.dataset.kind || 'other', t.dataset.d), 'term-done': t => termDone(t.dataset.id), tax: t => taxSheet(t.dataset.id),
   'tax-pay': t => { const [y,k] = t.dataset.id.split('|'); paidForm('Автоналог ' + y,'tax','',null,() => setTax(y,k,1)); }, 'tax-year': t => { setTax(t.dataset.id,'y',1); save(); closeSheet(); render(); }, 'tax-skip': t => { const [y,k] = t.dataset.id.split('|'); setTax(y,k,2); save(); closeSheet(); render(); },
   doc: t => docForm(find('docs',t.dataset.id)), tires: tiresScreen, tire: t => tireForm(find('tires',t.dataset.id)), lamps: lampsScreen, guide: guideScreen, lists: listsScreen, list: t => listScreen(t.dataset.id),
   check: t => { const c = car(), l = LISTS.find(x => x.id === t.dataset.l), k = l.items[+t.dataset.i], s = c.checks[l.id] = c.checks[l.id] || {}; s.items = s.items || {}; if(s.items[k]) delete s.items[k]; else s.items[k] = 1; save(); t.classList.toggle('on',!!s.items[k]); t.setAttribute('aria-pressed',!!s.items[k]); },
